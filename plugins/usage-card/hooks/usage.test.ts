@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { isProjectWake, usageLine } from './register.js'
+
 const band = { hasSurvey: false, isWorking: false, maxRows: 6, bodyColumns: 120 } as any
 const bar = { modes: [] } as any
 
@@ -111,4 +113,11 @@ test('/usage-card toggles the card', async ($, on) => {
 
   await $.command.run({ command: 'usage-card', args: 'off' } as any)
   expect(JSON.stringify(await ui.drawn())).not.toContain('Weekly limit')
+})
+
+test('a project thread gets one usage line, a normal chat none', async () => {
+  expect(isProjectWake('<wake reason="mention">hi</wake>')).toBe(true)
+  expect(isProjectWake('hi')).toBe(false)
+  expect(usageLine(16, usage.rateLimits)).toBe('Context 16% · 5-hour 12% · weekly 26%')
+  expect(usageLine(undefined, [])).toBe('')
 })

@@ -2,6 +2,10 @@
 
 Each release is tagged `<mod>-v<version>` in git.
 
+## usage-card 1.2.0 (2026-11-29)
+
+- Usage in Claude project threads. A project thread has nowhere for the card to draw, so Claude now ends each thread reply with one line of figures: context, 5-hour and weekly limits.
+
 ## live-voice 1.0.1 (2026-11-07)
 
 - The Talk button no longer hides other mods' buttons in the bottom bar. It drew over them, so break-reminder's ☕ pill and usage-card's pill never showed; now they sit beside it.

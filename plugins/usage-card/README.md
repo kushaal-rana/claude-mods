@@ -15,6 +15,8 @@ See how much of your context and usage limits a chat has used, without asking. A
 
 The figures refresh every 5 seconds and after every reply.
 
+**In Claude projects:** a project thread on your computer has no screen a mod can draw on, so the card and pill can't show there. Instead, Claude ends each reply in the thread with one line, like _📊 Context 16% · 5-hour 7% · weekly 63%_. The figures are from when your message arrived.
+
 ## How it works
 
 One hooks module (`hooks/register.tsx`) with its state contract in `types/index.d.ts`:
@@ -23,6 +25,7 @@ One hooks module (`hooks/register.tsx`) with its state contract in `types/index.
 - The pill is drawn at the `SessionMode` render site. It draws whatever else is there first (the mode labels, live-voice's 🎙 Talk button), then adds itself.
 - The card is drawn at `AbovePrompt`, under anything another mod draws there. It steps aside while a survey holds that band.
 - `/usage-card` is a registered command.
+- In a Claude project thread (its messages arrive wrapped in a `<wake>` tag), a `prompt.submit` hook adds the figures to the message as hidden context and asks Claude to end its thread reply with them.
 
 **What it runs on your computer:** nothing. It reads the session's own usage figures and sends nothing anywhere.
 

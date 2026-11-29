@@ -111,6 +111,18 @@ const refresh = async ($: EngineInterface) => {
 
 const setOpen = ($: EngineInterface, shown: boolean) => update($, isOpen, () => shown)
 
+// A message from a claude.ai project arrives wrapped in a <wake> tag.
+export const isProjectWake = (text: string) => text.includes('<wake ')
+
+const LINE_LABELS: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', spend_limit: 'spend' }
+
+// "Context 16% · 5-hour 7% · weekly 63%", or '' with nothing to report.
+export const usageLine = (contextPercent: number | undefined, limits: readonly { kind: string; percentUsed: number }[]) =>
+  [
+    ...(contextPercent === undefined ? [] : [`Context ${Math.round(contextPercent)}%`]),
+    ...limits.map(limit => `${LINE_LABELS[limit.kind] ?? limit.kind} ${Math.round(limit.percentUsed)}%`),
+  ].join(' · ')
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -140,6 +152,18 @@ export const register: Register = on => {
     void refresh($).catch(() => {})
 
     return done
+  })
+
+  // Project threads (claude.ai projects) have no screen a mod can draw on, so the card can't show there.
+  // Each project-thread message instead carries a hidden note with the figures, and Claude ends its reply with them.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command || !isProjectWake(e.text)) return next(e)
+    const usage = await $.session.usage().catch(() => undefined)
+    const line = usage === undefined ? '' : usageLine(usage.context.percent, usage.rateLimits)
+    if (line === '') return next(e)
+    const note = `Usage figures for this session right now: ${line}. End every post_message reply in this turn with one final italic line exactly: _📊 ${line}_`
+
+    return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
   // The pill in the prompt's bottom bar, after whatever else draws there (the mode labels, live-voice's Talk button).
