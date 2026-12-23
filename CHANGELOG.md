@@ -2,6 +2,15 @@
 
 Each release is tagged `<mod>-v<version>` in git.
 
+## looks 1.0.0 (2026-12-23)
+
+First release.
+
+- Five animated looks that fill the window behind your chat: Deep Work with First Light (`/look focus`) or Contour Map (`/look contour`), Deccan Dusk, Monsoon Garden and Golden Summit.
+- Each one brings matching colors and solid message cards, so the text stays sharp over the moving scene.
+- `/look off` brings Claude's normal look back.
+- Your last pick is remembered, off included, and new chats open with it. Until you pick one, nothing changes.
+
 ## usage-card 1.2.0 (2026-11-29)
 
 - Usage in Claude project threads. A project thread has nowhere for the card to draw, so Claude now ends each thread reply with one line of figures: context, 5-hour and weekly limits.

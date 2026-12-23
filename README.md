@@ -10,6 +10,7 @@ Mods for the [Claude Code](https://claude.com/claude-code) desktop app: plugins 
 | [🤖 subagents](#-subagents) | A live, colorful card for each subagent Claude starts: the step it's on, its progress, tokens and time. |
 | [🧩 mod-manager](#-mod-manager) | `/mods` shows every mod you have, what it does and how to use it, with an on/off switch for each. |
 | [☕ break-reminder](#-break-reminder) | A countdown to your next break in the bottom bar, then a "Take a break" toast, a soft sound and drifting bubbles every 15 minutes of work. |
+| [🌄 looks](#-looks) | Five calm, animated looks that fill the window behind your chat, and `/look off` for Claude's normal look. |
 
 ## Install
 
@@ -43,6 +44,10 @@ claude plugin install mod-manager@kushaal-mods
 claude plugin install break-reminder@kushaal-mods
 ```
 
+```bash
+claude plugin install looks@kushaal-mods
+```
+
 live-voice also needs its small audio helper, built once on your Mac (about three minutes):
 
 ```bash
@@ -52,7 +57,7 @@ claude-mods/plugins/live-voice/scripts/install-helper.sh
 
 Then open a new chat, or type `/reload-plugins` in an open one. `/plugin` doesn't run inside the desktop app, so run these commands in a terminal.
 
-**Requirements:** a recent Claude Code (tested on 2.1.317). live-voice also needs macOS 26 on Apple Silicon and Apple's command line tools for building the helper (`xcode-select --install`). chime needs macOS, and so do break-reminder's sound and banner.
+**Requirements:** a recent Claude Code (tested on 2.1.317). live-voice also needs macOS 26 on Apple Silicon and Apple's command line tools for building the helper (`xcode-select --install`). chime needs macOS, and so do break-reminder's sound and banner. looks was tested on 2.1.355 and needs a desktop app that draws full-window themes.
 
 ## Mods
 
@@ -123,6 +128,17 @@ A nudge to step away from the screen, on one clock for all your chats.
 
 Full guide: [plugins/break-reminder/README.md](plugins/break-reminder/README.md).
 
+### 🌄 looks
+
+Change the whole feel of a chat: a slow, animated scene behind the conversation, with colors to match.
+
+- `/look focus` and `/look contour` are dark and minimal, with a little gold and six small work quotes at the edges.
+- `/look deccan`, `/look monsoon` and `/look summit` are a Hyderabad dusk, soft rain on leaves and moonlit mountains.
+- `/look off` brings Claude's normal look back.
+- New chats open with your last pick, off included.
+
+Full guide: [plugins/looks/README.md](plugins/looks/README.md).
+
 ## Updating
 
 ```bash
@@ -151,6 +167,10 @@ claude plugin update mod-manager@kushaal-mods
 
 ```bash
 claude plugin update break-reminder@kushaal-mods
+```
+
+```bash
+claude plugin update looks@kushaal-mods
 ```
 
 ## Versions and rolling back

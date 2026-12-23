@@ -59,6 +59,15 @@
       },
       "source": "./plugins/break-reminder",
       "category": "productivity"
+    },
+    {
+      "name": "looks",
+      "description": "Five animated full-window looks for your chats, switched with /look, and /look off for Claude's normal look",
+      "author": {
+        "name": "Kushaal Rana"
+      },
+      "source": "./plugins/looks",
+      "category": "productivity"
     }
   ]
 }

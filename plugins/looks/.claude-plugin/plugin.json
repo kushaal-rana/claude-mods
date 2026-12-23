@@ -1,0 +1,7 @@
+{
+  "name": "looks",
+  "version": "1.0.0",
+  "description": "Five animated full-window looks for your chats, switched with /look, and /look off for Claude's normal look",
+  "author": { "name": "Kushaal Rana" },
+  "license": "MIT"
+}
