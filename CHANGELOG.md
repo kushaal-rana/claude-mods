@@ -2,6 +2,11 @@
 
 Each release is tagged `<mod>-v<version>` in git.
 
+## mod-manager 1.0.1 (2026-12-23)
+
+- `/mods` finds mods that load straight from a marketplace folder on your computer. When the install folder Claude Code recorded is missing, it looks in the marketplace's folder, and shows the version from there.
+- A card for looks, with its commands.
+
 ## looks 1.0.0 (2026-12-23)
 
 First release.

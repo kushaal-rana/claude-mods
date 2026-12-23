@@ -139,6 +139,46 @@ test('with no mods installed the pane says so', async ($, on) => {
   expect(JSON.stringify(await ui.drawn())).toContain('No mods installed yet')
 })
 
+test('a mod whose install folder is missing is found in its marketplace folder', async ($, on) => {
+  await setup($, on, {
+    files: {
+      '/home/k/.claude/plugins/installed_plugins.json': JSON.stringify({
+        version: 2,
+        plugins: { 'live-voice@kushaal-mods': [{ scope: 'user', installPath: '/cache/live-voice', version: '1.0.1' }] },
+      }),
+      '/home/k/.claude/plugins/known_marketplaces.json': JSON.stringify({ 'kushaal-mods': { installLocation: '/repo' } }),
+      '/repo/.claude-plugin/marketplace.json': JSON.stringify({ plugins: [{ name: 'live-voice', source: './plugins/live-voice' }] }),
+      '/repo/plugins/live-voice/hooks/hooks.json': HOOKS,
+      '/repo/plugins/live-voice/.claude-plugin/plugin.json': JSON.stringify({ name: 'live-voice', version: '1.0.2' }),
+    },
+  })
+  await $.command.run({ command: 'mods', args: '' } as any)
+  const ui = await $.ui.mount(pane('desktop'))
+
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('🎙 Live Voice')
+  expect(drawn).toContain('v1.0.2 · kushaal-mods')
+})
+
+test('looks has a card of its own', async ($, on) => {
+  await setup($, on, {
+    files: {
+      '/home/k/.claude/plugins/installed_plugins.json': JSON.stringify({
+        version: 2,
+        plugins: { 'looks@kushaal-mods': [{ scope: 'user', installPath: '/cache/looks', version: '1.0.0' }] },
+      }),
+      '/cache/looks/hooks/hooks.json': HOOKS,
+      '/cache/looks/.claude-plugin/plugin.json': JSON.stringify({ name: 'looks', version: '1.0.0' }),
+    },
+  })
+  await $.command.run({ command: 'mods', args: '' } as any)
+  const ui = await $.ui.mount(pane('desktop'))
+
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('🌄 Looks')
+  expect(drawn).toContain('/look off')
+})
+
 test('/mods closes the pane when it is open', async ($, on) => {
   const { open } = await setup($, on)
   await $.command.run({ command: 'mods', args: '' } as any)

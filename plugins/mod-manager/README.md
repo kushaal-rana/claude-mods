@@ -14,7 +14,7 @@ Every mod you have installed, in one place. `/mods` opens a pane with a colorful
 
 One hooks module (`hooks/register.tsx`) with its state contract in `types/index.d.ts`:
 
-- It reads Claude Code's list of installed plugins (`plugins/installed_plugins.json` in the Claude config folder) and keeps the ones whose `hooks/hooks.json` lists hooks modules: those are mods.
+- It reads Claude Code's list of installed plugins (`plugins/installed_plugins.json` in the Claude config folder) and keeps the ones whose `hooks/hooks.json` lists hooks modules: those are mods. A marketplace that is a folder on your computer loads its mods straight from that folder, so when a mod's recorded install folder is missing, it looks in the marketplace's folder instead (from `plugins/known_marketplaces.json` and the marketplace's own `marketplace.json`).
 - On or off comes from `enabledPlugins` in your settings, read with `$.settings.read()`.
 - A switch runs Claude Code's own command, `claude plugin enable` or `claude plugin disable`, with the app's own `claude` program, at the scope the mod was installed at.
 - While the pane is open it looks again every 5 seconds, so a mod installed or switched in a terminal shows up.
@@ -42,4 +42,4 @@ claude plugin validate plugins/mod-manager
 claude plugin test plugins/mod-manager
 ```
 
-The tests in `hooks/mods.test.ts` cover the list on the desktop and in the terminal (mods only, in order), switching a mod off and on, a switch that fails, the manager's own card, an empty list, and the command.
+The tests in `hooks/mods.test.ts` cover the list on the desktop and in the terminal (mods only, in order), switching a mod off and on, a switch that fails, the manager's own card, an empty list, a mod found in its marketplace folder, and the command.

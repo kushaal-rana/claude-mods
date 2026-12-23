@@ -51,6 +51,13 @@ const KNOWN: Record<string, Known> = {
     usage: 'The ☕ pill in the bottom bar · /break',
     accent: '#F97316',
   },
+  looks: {
+    emoji: '🌄',
+    title: 'Looks',
+    what: 'Five calm, animated looks that fill the window behind your chat.',
+    usage: '/look focus, contour, deccan, monsoon or summit · /look off',
+    accent: '#C6A66B',
+  },
   subagents: {
     emoji: '🤖',
     title: 'Subagents',
@@ -129,17 +136,58 @@ const readJson = async ($: EngineInterface, path: string): Promise<unknown> => {
 // Where Claude Code keeps its files: CLAUDE_CONFIG_DIR when set, else ~/.claude.
 const configDir = async ($: EngineInterface) => (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${(await $.env.get('HOME')) ?? ''}/.claude`
 
-// One installed plugin, as a row, if it is a mod: a plugin whose hooks.json lists hooks modules.
-const inspect = async ($: EngineInterface, id: string, record: Record<string, unknown>, enabled: Record<string, unknown>): Promise<ModRow | undefined> => {
-  const installPath = typeof record.installPath === 'string' ? record.installPath : ''
-  const hooks = await readJson($, `${installPath}/hooks/hooks.json`)
-
-  if (installPath === '' || !isObject(hooks) || !Array.isArray(hooks.modules)) {
+// The hooks modules a plugin's hooks.json lists: a mod has some, any other plugin none.
+const modulesIn = async ($: EngineInterface, root: string) => {
+  if (root === '') {
     return undefined
   }
 
-  const manifest = await readJson($, `${installPath}/.claude-plugin/plugin.json`)
+  const hooks = await readJson($, `${root}/hooks/hooks.json`)
+
+  return isObject(hooks) && Array.isArray(hooks.modules) ? hooks.modules : undefined
+}
+
+// What one look at the installed plugins shares: Claude Code's list of marketplaces, and each
+// marketplace's own list of its plugins, read once per look.
+type Look = { marketplaces: unknown; lists: Map<string, unknown> }
+
+// A plugin's folder inside its marketplace. A marketplace that is a folder on this Mac loads its
+// mods in place, so the install folder Claude Code recorded for them may not exist.
+const folderIn = async ($: EngineInterface, look: Look, marketplace: string, name: string) => {
+  const entry = isObject(look.marketplaces) ? look.marketplaces[marketplace] : undefined
+  const location = isObject(entry) && typeof entry.installLocation === 'string' ? entry.installLocation : ''
+
+  if (location === '') {
+    return ''
+  }
+
+  if (!look.lists.has(location)) {
+    look.lists.set(location, await readJson($, `${location}/.claude-plugin/marketplace.json`))
+  }
+
+  const list = look.lists.get(location)
+  const plugin = isObject(list) && Array.isArray(list.plugins) ? list.plugins.filter(isObject).find(one => one.name === name) : undefined
+
+  return typeof plugin?.source === 'string' ? `${location}/${plugin.source.replace(/^\.\//, '')}` : ''
+}
+
+// One installed plugin, as a row, if it is a mod: a plugin whose hooks.json lists hooks modules.
+const inspect = async ($: EngineInterface, id: string, record: Record<string, unknown>, enabled: Record<string, unknown>, look: Look): Promise<ModRow | undefined> => {
   const [plainName = id, marketplace = ''] = id.split('@')
+  // Where Claude Code installed it, else its folder in the marketplace.
+  let root = typeof record.installPath === 'string' ? record.installPath : ''
+  let modules = await modulesIn($, root)
+
+  if (modules === undefined) {
+    root = await folderIn($, look, marketplace, plainName)
+    modules = await modulesIn($, root)
+  }
+
+  if (modules === undefined) {
+    return undefined
+  }
+
+  const manifest = await readJson($, `${root}/.claude-plugin/plugin.json`)
   const name = isObject(manifest) && typeof manifest.name === 'string' ? manifest.name : plainName
   const description = isObject(manifest) && typeof manifest.description === 'string' ? manifest.description : ''
   const version = isObject(manifest) && typeof manifest.version === 'string' ? manifest.version : typeof record.version === 'string' ? record.version : ''
@@ -148,7 +196,7 @@ const inspect = async ($: EngineInterface, id: string, record: Record<string, un
 
   if (known === undefined) {
     const sources = await Promise.all(
-      hooks.modules.filter((module): module is string => typeof module === 'string').map(module => readText($, `${installPath}/hooks/${module.replace(/^\.\//, '')}`)),
+      modules.filter((module): module is string => typeof module === 'string').map(module => readText($, `${root}/hooks/${module.replace(/^\.\//, '')}`)),
     )
     const commands = commandsIn(sources.join('\n')).map(command => `/${command}`)
     usage = commands.length === 0 ? 'No slash command: it works on its own' : commands.join(' · ')
@@ -174,9 +222,15 @@ const inspect = async ($: EngineInterface, id: string, record: Record<string, un
 
 // Every installed mod: Kushaal's own first, in their order, then the rest A to Z.
 const scan = async ($: EngineInterface): Promise<ModRow[]> => {
-  const [installed, settings] = await Promise.all([readJson($, `${await configDir($)}/plugins/installed_plugins.json`), $.settings.read().catch(() => ({}))])
+  const dir = await configDir($)
+  const [installed, marketplaces, settings] = await Promise.all([
+    readJson($, `${dir}/plugins/installed_plugins.json`),
+    readJson($, `${dir}/plugins/known_marketplaces.json`),
+    $.settings.read().catch(() => ({})),
+  ])
   const enabled = isObject(settings) && isObject(settings.enabledPlugins) ? settings.enabledPlugins : {}
   const plugins = isObject(installed) && isObject(installed.plugins) ? installed.plugins : {}
+  const look: Look = { marketplaces, lists: new Map() }
   const rows: ModRow[] = []
 
   for (const [id, records] of Object.entries(plugins)) {
@@ -185,7 +239,7 @@ const scan = async ($: EngineInterface): Promise<ModRow[]> => {
     const record = list.find(one => one.scope === 'user') ?? list[0]
 
     if (record !== undefined) {
-      const row = await inspect($, id, record, enabled)
+      const row = await inspect($, id, record, enabled, look)
 
       if (row !== undefined && !rows.some(one => one.name === row.name)) {
         rows.push(row)
