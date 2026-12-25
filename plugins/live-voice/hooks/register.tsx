@@ -7,7 +7,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { VoicePhase, VoiceReading } from '../types'
 import { fromSelection, plainSentences, toSentences } from './speech'
-import { findTopic, parseCommand } from './voicecmd'
+import { findTopic, parseCommand, splitSend } from './voicecmd'
 
 const isOn = atom({ plugin: 'live-voice', key: 'isOn' } as const, false)
 const phase = atom({ plugin: 'live-voice', key: 'phase' } as const, 'off' as VoicePhase)
@@ -35,7 +35,6 @@ const VOICES = [
 ]
 const ACKS = ['Let me check.', 'Good question, one moment.', 'On it.', 'Let me look into that.']
 const BLUE = '#4f8cff'
-const SEND_DELAY_MS = 1600
 const MIN_CONFIDENCE = 0.3
 
 type Spawned = ReturnType<EngineInterface['process']['spawn']>
@@ -66,10 +65,12 @@ let lastAnswer = ''
 let workTimer: Timer | null = null
 let speakToken = 0
 let starting = false
-let sendTimer: Timer | null = null
-let pendingQuestion = ''
+let pendingQuestion = '' // the spoken message being put together, sent only when the person says so
+let questionCount = 0 // goes up with each new spoken question (not with words added to one)
 let voiceContext: string | null = null
 let ackCount = 0
+let talking = false // the person is mid-sentence: between the helper's speech_start and its verdict
+let quietWaiters: Array<() => void> = []
 
 const spokenPrompt = (answer: string) =>
   `(Live voice mode, not a new request.) The user is listening to you through a speaker instead of ` +
@@ -154,6 +155,8 @@ async function onHelperEvent($: EngineInterface, line: string) {
       await setNote($, ev.msg ?? '')
       break
     case 'speech_start':
+      // Anything that would speak now (an answer, "Let me check") waits until they finish.
+      talking = true
       await update($, heard, () => '')
       await update($, phase, () => 'listening')
       break
@@ -161,11 +164,17 @@ async function onHelperEvent($: EngineInterface, line: string) {
       await update($, heard, () => ev.text ?? '')
       break
     case 'ignored':
+      nowQuiet()
       await update($, heard, () => '')
       if ((await read($, phase)) === 'listening') await update($, phase, () => (ev.barge ? 'speaking' : 'ready'))
       break
     case 'utterance':
-      await onUtterance($, ev.text ?? '', ev.barge === true, ev.confidence ?? -1)
+      // Done talking only after the words are handled, so a waiting answer can see a new question.
+      try {
+        await onUtterance($, ev.text ?? '', ev.barge === true, ev.confidence ?? -1)
+      } finally {
+        nowQuiet()
+      }
       break
     case 'sentence':
       await update($, reading, r => (r && r.id === ev.id ? { ...r, i: ev.i ?? r.i } : r))
@@ -209,6 +218,13 @@ async function onUtterance($: EngineInterface, text: string, barge: boolean, con
     return
   }
   const cmd = parseCommand(text)
+  if (pendingQuestion) {
+    // A message is being put together: what comes next sends it, cancels it, or adds to it.
+    if (cmd.kind === 'end') return turnOff($)
+    await back()
+    if (cmd.kind === 'cancel') return cancelQuestion($)
+    return addToMessage($, text, barge)
+  }
   const r = await read($, reading)
   switch (cmd.kind) {
     case 'resume':
@@ -261,9 +277,15 @@ async function onUtterance($: EngineInterface, text: string, barge: boolean, con
       void catchUp($)
       return
     case 'cancel':
+      // A message being put together is cancelled above; here it only means "carry on reading".
       await back()
-      if (pendingQuestion) await cancelQuestion($)
-      else if (barge) await helper($, { op: 'resume' })
+      if (barge) await helper($, { op: 'resume' })
+      return
+    case 'send':
+      // A message being put together is handled above, so there is nothing to send.
+      await back()
+      await setNote($, 'Nothing to send yet.')
+      if (barge) await helper($, { op: 'resume' })
       return
     case 'end':
       await turnOff($)
@@ -278,41 +300,61 @@ async function onUtterance($: EngineInterface, text: string, barge: boolean, con
       if (barge) await helper($, { op: 'resume' })
       return
     case 'question':
-      await askClaude($, cmd.text, barge)
+      await addToMessage($, cmd.text, barge)
       return
   }
 }
 
-/** Holds the question briefly (with Cancel) so stray background talk never reaches Claude unseen. */
-async function askClaude($: EngineInterface, text: string, barge: boolean) {
-  const r = await read($, reading)
-  const ph = await read($, phase)
-  if (r && (barge || ph === 'paused') && r.id.startsWith('r')) await update($, suspended, () => ({ ...r }))
-  voiceContext = r && barge ? `they interrupted you while you were reading this sentence aloud: "${r.sentences[r.i] ?? ''}"` : ''
-  pendingQuestion = text
-  await update($, sending, () => text)
+/** Adds what was said to the message being put together. It goes to Claude only when the person
+ *  says so ("send it", "go for it"...) or presses Send now, so a pause to think never sends half a thought. */
+async function addToMessage($: EngineInterface, text: string, barge: boolean) {
+  const { said, send } = splitSend(text)
+  if (said) {
+    if (!pendingQuestion) {
+      questionCount++
+      const r = await read($, reading)
+      const ph = await read($, phase)
+      if (r && (barge || ph === 'paused') && r.id.startsWith('r')) await update($, suspended, () => ({ ...r }))
+      voiceContext = r && barge ? `they interrupted you while you were reading this sentence aloud: "${r.sentences[r.i] ?? ''}"` : ''
+    }
+    pendingQuestion = pendingQuestion ? `${pendingQuestion} ${said}` : said
+    await update($, sending, () => pendingQuestion)
+  }
   await update($, phase, () => 'ready')
-  sendTimer?.cancel()
-  sendTimer = $.clock.after(SEND_DELAY_MS, () => {
-    void submitQuestion($)
+  // Not awaited: a plugin's prompt waits for Claude to be idle, and awaiting it here would stop
+  // every later voice event until then.
+  if (send) void submitQuestion($)
+}
+
+/** Resolves once the person has finished talking (at once if they aren't). */
+function untilQuiet(): Promise<void> {
+  if (!talking) return Promise.resolve()
+  return new Promise<void>(resolve => {
+    quietWaiters.push(resolve)
   })
 }
 
+/** The person stopped talking (or can't be heard any more): let anything waiting on that go. */
+function nowQuiet() {
+  talking = false
+  const waiting = quietWaiters
+  quietWaiters = []
+  for (const resolve of waiting) resolve()
+}
+
 async function submitQuestion($: EngineInterface) {
-  sendTimer = null
   const text = pendingQuestion
   if (!text) return
   pendingQuestion = ''
   await update($, sending, () => '')
   const busy = (await read($, workingSince)) > 0
   const ack = busy ? "I'll ask that as soon as Claude finishes this step." : ACKS[ackCount++ % ACKS.length] ?? 'On it.'
-  await sayReading($, { id: `a${await $.clock.now()}`, label: '', sentences: [ack], i: 0 })
+  // Never talk over the person: skip the spoken acknowledgement if they've started again.
+  if (!talking) await sayReading($, { id: `a${await $.clock.now()}`, label: '', sentences: [ack], i: 0 })
   await $.prompt.submit({ text, asUser: true })
 }
 
 async function cancelQuestion($: EngineInterface) {
-  sendTimer?.cancel()
-  sendTimer = null
   pendingQuestion = ''
   voiceContext = null
   await update($, sending, () => '')
@@ -388,6 +430,7 @@ async function pump($: EngineInterface, stream: Spawned) {
   if (helperStream !== stream) return
   helperStream = null
   helperUp = false
+  nowQuiet()
   await update($, micOn, () => false)
   if (!(await read($, isOn))) return
   await update($, phase, () => 'error')
@@ -452,16 +495,27 @@ async function lastAssistantText($: EngineInterface): Promise<string> {
 
 async function readAnswer($: EngineInterface, answer: string, label = 'Latest answer') {
   const token = ++speakToken
+  const asked = questionCount
   let sentences: string[] = []
   if ((await read($, mode)) === 'spoken') {
-    await update($, phase, () => 'preparing')
+    if (!talking) await update($, phase, () => 'preparing')
     const spoken = await $.model.fork({ prompt: spokenPrompt(answer) })
     if (token !== speakToken) return
     if (spoken.isAnswered && spoken.text.trim()) sentences = plainSentences(spoken.text)
   }
   if (!sentences.length) sentences = toSentences(answer)
   if (!sentences.length || token !== speakToken) return
-  await sayReading($, { id: `r${await $.clock.now()}`, label, sentences, i: 0 })
+  const r: VoiceReading = { id: `r${await $.clock.now()}`, label, sentences, i: 0 }
+  // Never start talking over the person: wait until they finish.
+  await untilQuiet()
+  if (token !== speakToken) return
+  // They asked something new meanwhile: keep this answer for "continue" instead of reading it now.
+  if (questionCount !== asked || pendingQuestion) {
+    await update($, suspended, () => r)
+    await setNote($, 'Answer saved. Say "continue" or press Read last answer to hear it.')
+    return
+  }
+  await sayReading($, r)
 }
 
 async function catchUp($: EngineInterface) {
@@ -528,6 +582,8 @@ async function setMic($: EngineInterface, on: boolean) {
   await $.store.set('mic', on)
   await helper($, { op: 'mic', on, aec: true })
   if (!on) await update($, micOn, () => false)
+  // Muted mid-sentence: no more speech is coming, so a waiting answer can go.
+  if (!on) nowQuiet()
 }
 
 async function loadPrefs($: EngineInterface) {
@@ -553,9 +609,8 @@ async function turnOn($: EngineInterface) {
 async function turnOff($: EngineInterface) {
   if (!(await read($, isOn))) return
   ++speakToken
-  sendTimer?.cancel()
-  sendTimer = null
   pendingQuestion = ''
+  nowQuiet()
   await stopHelper($)
   await update($, isOn, () => false)
   await update($, phase, () => 'off')
@@ -746,12 +801,16 @@ export const register: Register = on => {
           </Box>
         </Box>
         {asking ? (
-          <Box flexDirection="row" gap="sm" alignItems="center">
-            <Text>
-              Asking Claude: <Text italic>“{asking}”</Text>
-            </Text>
-            <Button key="send-now" label="Send now" variant="primary" onPress={() => void submitQuestion($)} />
-            <Button key="cancel" label="Cancel" onPress={() => void cancelQuestion($)} />
+          <Box flexDirection="column">
+            <Box flexDirection="row" gap="sm" alignItems="center">
+              <Text>
+                Your message: <Text italic>“{asking}”</Text>
+                {ph === 'listening' && you ? <Text dimColor italic> {you}…</Text> : null}
+              </Text>
+              <Button key="send-now" label="Send now" variant="primary" onPress={() => void submitQuestion($)} />
+              <Button key="cancel" label="Cancel" onPress={() => void cancelQuestion($)} />
+            </Box>
+            <Text dimColor size="footnote">Say "send it" when you're done, or "cancel".</Text>
           </Box>
         ) : null}
         {you && !asking ? (
@@ -772,7 +831,7 @@ export const register: Register = on => {
         ) : !you && !asking ? (
           <Text dimColor>
             {mic
-              ? 'Just talk: ask anything, or say "continue", "slower", "go back", "catch me up". Answers are read aloud.'
+              ? 'Just talk, then say "send it" to ask Claude. Also: "continue", "slower", "go back", "catch me up".'
               : 'Answers are read aloud when Claude finishes. Use the buttons below anytime.'}
           </Text>
         ) : null}

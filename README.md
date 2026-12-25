@@ -66,7 +66,7 @@ Then open a new chat, or type `/reload-plugins` in an open one. `/plugin` doesn'
 Press **🎙 Talk** in the prompt's bottom bar and Claude's answers are read to you in a natural voice that runs on your Mac. Talk over it any time, like a call with the same Claude that's doing the work.
 
 - Reads only Claude's final answer, never the progress lines in between, either retold for listening or word for word. Code and tables become a short "have a look on screen".
-- Talk to interrupt: it pauses within a quarter second, carries on after an "mm-hmm", and sends real questions to Claude after a 1.6-second Cancel window. Say "continue" to pick up where it stopped.
+- Talk to interrupt: it pauses within a quarter second, carries on after an "mm-hmm", and collects what you say into a message that goes to Claude only when you say "send it" or press Send now. Say "continue" to pick up where it stopped.
 - Voice commands: continue, wait, slower, faster, go back, skip, repeat, read from the part about…, catch me up, never mind.
 - A card above the prompt with live captions, speed from 1x to 2x, six voices (Everly by default), Catch me up and Read selection.
 - Fully local audio: Phonon and Kokoro voices, Apple's on-device speech recognition and echo cancellation. Only your questions reach Claude, as text.

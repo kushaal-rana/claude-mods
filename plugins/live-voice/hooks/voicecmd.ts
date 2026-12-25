@@ -13,6 +13,7 @@ export type VoiceCommand =
   | { kind: 'restart' }
   | { kind: 'catchup' }
   | { kind: 'cancel' }
+  | { kind: 'send' }
   | { kind: 'end' }
   | { kind: 'mute' }
   | { kind: 'ack' }
@@ -29,7 +30,7 @@ export function normalize(text: string): string {
     .trim()
 }
 
-const LEAD = /^(?:(?:hey|ok|okay|so|um|uh|alright|all right|now|and|please|claude)\s+)+/
+const LEAD = /^(?:(?:hey|ok|okay|yeah|yes|so|um|uh|alright|all right|now|and|please|claude)\s+)+/
 const TAIL = /(?:\s+(?:please|now|then|thanks|thank you|a bit|a little|a little bit|more))+$/
 
 const RULES: Array<[RegExp, VoiceCommand['kind']]> = [
@@ -44,6 +45,7 @@ const RULES: Array<[RegExp, VoiceCommand['kind']]> = [
   [/^(?:read (?:it|that|the answer|the last answer) again|read (?:the|your) (?:last )?answer|start over|from the (?:top|beginning|start))$/, 'restart'],
   [/^(?:catch me up|catch me up on (?:this|this chat|everything)|give me a (?:recap|summary)|recap)$/, 'catchup'],
   [/^(?:cancel|never ?mind|forget it|ignore that|don't send (?:that|it))$/, 'cancel'],
+  [/^(?:(?:you can|go ahead and) )?send(?: it| this| that)?$|^(?:go for it|that's all)$/, 'send'],
   [/^(?:end|stop|turn off|close|exit) (?:the )?(?:voice|voice chat|voice mode|talk mode|live voice)$/, 'end'],
   [/^(?:mute|mute (?:the )?mic|stop listening|mic off)$/, 'mute'],
   [/^(?:ok|okay|got it|thanks|thank you|cool|great|nice|alright|all right|perfect|i see|makes sense|understood)$/, 'ack'],
@@ -60,6 +62,19 @@ export function parseCommand(text: string): VoiceCommand {
   const from = core.match(READ_FROM)
   if (from?.[1] && from[1].split(' ').length <= 8) return { kind: 'readFrom', topic: from[1] }
   return { kind: 'question', text: text.trim() }
+}
+
+/** Splits a send phrase off the end of what was said ("…in Paris? Okay, send it."), so a message
+ *  and its send can come in one breath. A send phrase is never part of the message itself. */
+export function splitSend(text: string): { said: string; send: boolean } {
+  const parts = text.match(/[^.!?,]+[.!?,]*/g) ?? []
+  // Up to three clauses from the end, so "Okay, yeah, send it." counts as one send phrase.
+  for (let k = Math.min(3, parts.length); k >= 1; k--) {
+    if (parseCommand(parts.slice(-k).join('')).kind === 'send') {
+      return { said: parts.slice(0, -k).join('').trim().replace(/,$/, ''), send: true }
+    }
+  }
+  return { said: text.trim(), send: false }
 }
 
 const STOP = new Set(['the', 'a', 'an', 'of', 'to', 'and', 'in', 'on', 'about', 'where', 'you', 'that', 'it', 'is', 'part', 'bit', 'with', 'for', 'we'])

@@ -2,6 +2,11 @@
 
 Each release is tagged `<mod>-v<version>` in git.
 
+## live-voice 1.1.0 (2026-12-25)
+
+- Your message goes to Claude only when you say so. What you say collects on the card as "Your message", through any pauses, until you say "send it" (or "send", "send this", "go for it", "that's all") or press Send now. "Cancel" or "never mind" clears it. This replaces the 1.6-second wait, which could send half a thought.
+- Claude no longer talks over you. An answer that is ready while you're speaking waits until you finish, and if you've asked something new it is saved for "continue" or Read last answer.
+
 ## mod-manager 1.0.1 (2026-12-23)
 
 - `/mods` finds mods that load straight from a marketplace folder on your computer. When the install folder Claude Code recorded is missing, it looks in the marketplace's folder, and shows the version from there.
