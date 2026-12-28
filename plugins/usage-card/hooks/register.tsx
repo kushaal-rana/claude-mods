@@ -1,13 +1,17 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderChildren } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, SessionPromptCache } from 'claude-code'
 
-import type { Limit, Snapshot } from '../types'
+import type { Cache, Limit, Snapshot } from '../types'
 
 const snapshot = atom({ plugin: 'usage-card', key: 'snapshot' } as const, null)
 // Open in every chat. Hide closes it for this chat only: the next chat opens it again.
 const isOpen = atom({ plugin: 'usage-card', key: 'isOpen' } as const, true)
 
 const REFRESH_MS = 5_000
+
+// A chat this big is worth a heads-up before it goes cold, and a red "Cold" after.
+const BIG_RESEND = 150_000
+const WARN_MINUTES = 5
 
 const LIMIT_LABELS: Record<string, string> = { five_hour: '5-hour limit', seven_day: 'Weekly limit', spend_limit: 'Spend limit' }
 
@@ -21,6 +25,40 @@ export const tokens = (count: number) =>
     : count >= 1_000
       ? `${Math.round(count / 1_000)}k`
       : `${count}`
+
+const COLD_COLOR = '#8E8E93'
+
+export const cacheReading = (cache: SessionPromptCache | undefined, now: number): Cache | undefined => {
+  if (cache === undefined) {
+    return undefined
+  }
+
+  const msLeft = cache.isWarm && cache.expiresAt !== undefined ? cache.expiresAt - now : 0
+
+  // Whole minutes, so the card redraws once a minute and not on every refresh.
+  return { minutesLeft: Math.max(0, Math.ceil(msLeft / 60_000)), ttl: cache.ttl, resendTokens: cache.recacheTokens }
+}
+
+// The Cache tile's reading and its line of detail, both short enough for a narrow column.
+export const cacheView = (cache: Cache | undefined): { reading: string; color?: string; detail: string } => {
+  if (cache === undefined) {
+    return { reading: '—', detail: 'after first reply' }
+  }
+
+  const { minutesLeft, ttl, resendTokens } = cache
+  const detail = resendTokens === undefined ? 'size after reply' : `${tokens(resendTokens)} to resend`
+
+  if (minutesLeft === 0) {
+    return { reading: 'Cold', color: (resendTokens ?? 0) >= BIG_RESEND ? LEVEL_COLORS.high : COLD_COLOR, detail }
+  }
+
+  return {
+    reading: `${minutesLeft}m left`,
+    // A 5-minute cache is always within its last 5 minutes, so it turns orange in its last one.
+    color: minutesLeft <= (ttl === '1h' ? WARN_MINUTES : 1) ? LEVEL_COLORS.warn : LEVEL_COLORS.ok,
+    detail,
+  }
+}
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -71,8 +109,13 @@ export const pillLabel = (data: Snapshot | null) => {
   return first === undefined ? `Ctx ${context}` : `${context} · ${Math.round(first.percentUsed)}%`
 }
 
+// The card is always one row. Every column starts as wide as its words, and the ones with a meter share the spare width.
+// In a narrow window they all shrink and trim their words, down to a meter and its percent, or to a short reading.
+const METER_COLUMN = { flexGrow: 1, flexShrink: 1, minWidth: 15 } as const
+const WORDS_COLUMN = { flexShrink: 1, minWidth: 9 } as const
+
 const meterSvg = (percent: number) => {
-  const width = 96
+  const width = 80
   const fill = Math.max(0, Math.min(width, (width * percent) / 100))
 
   return [
@@ -91,14 +134,42 @@ const meterText = (percent: number) => {
   return { filled: '█'.repeat(filled), empty: '░'.repeat(10 - filled) }
 }
 
+// The expiry the last heads-up was about. Every message moves the expiry, so each cooldown gets one heads-up.
+let warnedFor: number | undefined
+
+const warnBeforeCold = async ($: EngineInterface, cache: Cache | undefined, expiresAt: number | undefined) => {
+  if (cache === undefined || cache.ttl !== '1h' || cache.minutesLeft === 0 || cache.minutesLeft > WARN_MINUTES) {
+    return
+  }
+
+  if (cache.resendTokens === undefined || cache.resendTokens < BIG_RESEND || expiresAt === warnedFor) {
+    return
+  }
+
+  const { state } = await $.session.info()
+
+  // Checked again after the wait: two refreshes can get here together.
+  if (state?.status === 'busy' || expiresAt === warnedFor) {
+    return
+  }
+
+  warnedFor = expiresAt
+  const minutes = `${cache.minutesLeft} minute${cache.minutesLeft === 1 ? '' : 's'}`
+  $.ui.toast(`⏳ This chat goes cold in ${minutes}. After that, your next message resends ${tokens(cache.resendTokens)} tokens.`, {
+    timeoutMs: 15_000,
+  })
+}
+
 const refresh = async ($: EngineInterface) => {
   const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+  const cache = cacheReading(usage.promptCache, now)
   const next: Snapshot = {
     contextTokens: usage.context.tokens,
     contextWindow: usage.context.window,
     contextPercent: usage.context.percent,
     limits: usage.rateLimits.map(({ kind, percentUsed, resetsAt }) => ({ kind, percentUsed, resetsAt })),
     costUsd: usage.cost?.usd,
+    cache,
     startedAt: usage.startedAt,
     at: Math.floor(now / 60_000) * 60_000,
   }
@@ -107,6 +178,8 @@ const refresh = async ($: EngineInterface) => {
   if (JSON.stringify(await read($, snapshot)) !== JSON.stringify(next)) {
     await update($, snapshot, () => next)
   }
+
+  await warnBeforeCold($, cache, usage.promptCache?.expiresAt)
 }
 
 const setOpen = ($: EngineInterface, shown: boolean) => update($, isOpen, () => shown)
@@ -209,9 +282,15 @@ export const register: Register = on => {
       return <Svg source={meterSvg(percent)} alt={`${Math.round(percent)}% used`} />
     }
 
-    // One column: a label, a reading, and a line of detail. Columns share the width evenly.
-    const tile = (key: string, label: string, reading: RenderChildren[], detail: string) => (
-      <Box key={key} flexDirection="column" flexGrow={1} width={0} minWidth={16}>
+    // One column: a label, a reading, and a line of detail.
+    const tile = (
+      key: string,
+      label: string,
+      reading: RenderChildren[],
+      detail: string,
+      column: typeof METER_COLUMN | typeof WORDS_COLUMN = METER_COLUMN,
+    ) => (
+      <Box key={key} flexDirection="column" {...column}>
         <Text color="subtle" wrap="truncate-end">
           {label}
         </Text>
@@ -246,8 +325,26 @@ export const register: Register = on => {
     const sessionTile = tile(
       'session',
       'Session',
-      [<Text bold>{span(data.at - data.startedAt)}</Text>],
+      [
+        <Text bold wrap="truncate-end">
+          {span(data.at - data.startedAt)}
+        </Text>,
+      ],
       data.costUsd === undefined ? ' ' : `API ≈ $${data.costUsd.toFixed(2)}`,
+      WORDS_COLUMN,
+    )
+
+    const { reading, color, detail } = cacheView(data.cache)
+    const cacheTile = tile(
+      'cache',
+      'Cache',
+      [
+        <Text bold color={color} wrap="truncate-end">
+          {reading}
+        </Text>,
+      ],
+      detail,
+      WORDS_COLUMN,
     )
 
     const hide = <Button key="hide" label="Hide" variant="secondary" onPress={() => void setOpen($, false)} />
@@ -255,8 +352,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {above}
-        <Box flexDirection="row" alignItems="center" columnGap={3} paddingX={1}>
-          {[contextTile, ...limitTiles, sessionTile, hide]}
+        <Box flexDirection="row" alignItems="center" columnGap={2} paddingX={1}>
+          {[contextTile, ...limitTiles, sessionTile, cacheTile, hide]}
         </Box>
       </Box>
     )

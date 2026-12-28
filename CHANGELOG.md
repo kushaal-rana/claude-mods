@@ -2,6 +2,12 @@
 
 Each release is tagged `<mod>-v<version>` in git.
 
+## usage-card 1.3.0 (2026-12-28)
+
+- A Cache tile. It shows how long the chat stays cheap to continue (*42m left*), and how many tokens your next message sends again once that runs out (*180k to resend*). Green when warm, orange when nearly out, then "Cold" in gray, or in red for a chat of 150k tokens or more.
+- One heads-up in the last 5 minutes, for a chat of 150k tokens or more on a one-hour cache. It shows once per cooldown and waits while Claude is working.
+- The card stays one row with the extra tile: each column is as wide as its words, the meters are a little shorter, and long lines get trimmed in a narrow window.
+
 ## live-voice 1.1.0 (2026-12-25)
 
 - Your message goes to Claude only when you say so. What you say collects on the card as "Your message", through any pauses, until you say "send it" (or "send", "send this", "go for it", "that's all") or press Send now. "Cancel" or "never mind" clears it. This replaces the 1.6-second wait, which could send half a thought.
